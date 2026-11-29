@@ -15,3 +15,5 @@ Obiekt runtime (`zs_rt.c`) jest kompilowany **raz na zestaw flag kompilacji** i 
 Flagi `-O* -f* -m* -g* -D* -std*` wpływają na klucz cache, pozostałe (`-l`, `-L`, `-Wl,`) idą tylko do linkowania.
 To sterownik gcc (nie wtyczka `cc1`). Jeden plik wejściowy na wywołanie; pozostałe moduły przez `import`.
 Kody wyjścia: 0 ok · 1 błąd (składnia, moduły, gcc) · 2 użycie. Testy: `tests/run.sh`.
+
+Od 0.2.0: `extern "c" { func ...; }` (libc i inne biblioteki; `extern "m";` → `-lm`), `using`, `await`, zagnieżdżone `func`. `extern` działa tylko w zzc (backend C), nie w zsc/LLVM.
