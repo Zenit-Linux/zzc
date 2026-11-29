@@ -17,3 +17,9 @@ To sterownik gcc (nie wtyczka `cc1`). Jeden plik wejściowy na wywołanie; pozos
 Kody wyjścia: 0 ok · 1 błąd (składnia, moduły, gcc) · 2 użycie. Testy: `tests/run.sh`.
 
 Od 0.2.0: `extern "c" { func ...; }` (libc i inne biblioteki; `extern "m";` → `-lm`), `using`, `await`, zagnieżdżone `func`. `extern` działa tylko w zzc (backend C), nie w zsc/LLVM.
+
+**Od 0.3.0 — runtime wlinkowany w binarkę.** Źródła runtime (`zs_rt.c`, `zs_native.h`) są częścią binarki `zzc`; Z-Sharp w systemie ani `ZS_HOME` nie są potrzebne.
+Kolejność wyboru runtime (każdy kandydat jest walidowany): `ZS_HOME` (jawne nadpisanie; niepoprawny jest ignorowany z ostrzeżeniem, a nie kończy budowy błędem) → `share/z-sharp` obok binarki → kopia wkompilowana w binarkę (zapis do `~/.cache/z-sharp`, a gdy niedostępny — do `$TMPDIR`) → drzewo `Workspace`.
+Naprawia błąd `zzc: nie znaleziono Z-Sharp/runtime/native/zs_rt.c — ustaw ZS_HOME` (m.in. przy ustawionym, ale błędnym `ZS_HOME`).
+
+Nowe opcje: `--doctor` (skąd runtime, który gcc, cache, stan `ZS_HOME`), `--keep-c` (zostaw `<wyjście>.zzc.c`), `--clean-cache` (usuń obiekty runtime z cache).
