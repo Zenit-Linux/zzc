@@ -17,4 +17,28 @@ $ZZC -S $T/c.zs -o $T/c.s >/dev/null 2>&1 && grep -q "\.text" $T/c.s && ok "-S (
 [ "$($ZZC run $T/c.zs 2>/dev/null)" = "42 [1, 2]" ] && ok run || bad run
 echo 'function (' > $T/b.zs; $ZZC $T/b.zs -o $T/b >/dev/null 2>&1; [ $? = 1 ] && ok "błąd składni => 1" || bad "błąd składni => 1"
 "$ZS/tests/run_conformance.sh" zzc | tail -1 | grep -q " 0 błędów" && ok conformance || bad conformance
+cat > $T/e.zs <<'Z'
+extern "c" {
+    func getpid(): int;
+    func strlen(string $s): int;
+    func getenv(string $n): string;
+    func sqrt(float $x): float;
+}
+echo getpid() > 0, strlen("abcd"), getenv("ZZC_NO_SUCH_VAR") === null, sqrt(9.0);
+Z
+[ "$($ZZC run $T/e.zs 2>/dev/null)" = "true 4 true 3.0" ] && ok "extern libc" || bad "extern libc"
+cat > $T/u.zs <<'Z'
+class R { public function close() { echo "close"; } }
+func f() { func g($x) { return $x + 1; } return g(1); }
+using new R() as $r { echo "body"; }
+echo f(), await f();
+Z
+[ "$($ZZC run $T/u.zs 2>/dev/null | tr '\n' ' ')" = "body close 2 2 " ] && ok "using/await/func zagnieżdżone" || bad "using/await/func zagnieżdżone"
+cat > $T/s.zs <<'Z'
+import Std.Json;
+echo Json.encode(["a" => 1]);
+Z
+env -u ZS_HOME -u ZS_STD $ZZC --emit-c $T/s.zs -o $T/s.c >/dev/null 2>&1 && ok "Std wkompilowane (bez ZS_HOME)" || bad "Std wkompilowane (bez ZS_HOME)"
+mkdir -p $T/fi/sub; echo 'func k() { return 7; }' > $T/fi/sub/m.zs; printf 'import ./sub/m;\necho m.k();\n' > $T/fi/main.zs
+[ "$($ZZC run $T/fi/main.zs 2>/dev/null)" = "7" ] && ok "import plikowy" || bad "import plikowy"
 exit $fail
