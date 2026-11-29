@@ -12,7 +12,7 @@ import Workspace.rtroot;
  * Uwaga: to frontend „przez C" (jak wczesne cfront/f2c), a nie wtyczka cc1 — patrz README.
 ##
 
-func version(): string { return "zzc 0.2.0 (frontend GCC: Z# -> IR -> C -> gcc; pełny język, importy, extern/libc, cache runtime)"; }
+func version(): string { return "zzc 0.3.0 (frontend GCC: Z# -> IR -> C -> gcc; runtime wlinkowany w binarkę, --doctor, --keep-c, --clean-cache)"; }
 
 func usage(): void {
     echo "zzc — frontend Z# dla GCC";
@@ -24,25 +24,25 @@ func usage(): void {
     echo "  run <plik> [-- args]   zbuduj i uruchom;  --no-cache — nie używaj cache runtime";
     echo "  --print-cmd   pokaż wywołanie gcc; --dry-run — nie uruchamiaj";
     echo "  --runtime     wypisz ścieżkę runtime/native/zs_rt.c; --runtime-obj <wyjście.o> skompiluj runtime";
+    echo "  --doctor      diagnostyka: skąd pochodzi runtime, który gcc, cache, ZS_HOME";
+    echo "  --keep-c      zostaw wygenerowany plik C (<wyjście>.zzc.c) po kompilacji";
+    echo "  --clean-cache usuń obiekty runtime z cache (ZZC_CACHE)";
     echo "  --strict      ostrzeżenia sema jako błędy; --version | --help";
     echo "inne opcje (-O3, -g, -flto, -I.., -l.., -Wl,...) są przekazywane do gcc";
-    echo "zmienne: ZS_HOME (katalog Z-Sharp), ZZC_GCC";
+    echo "runtime (zs_rt.c, zs_native.h) jest wlinkowany w binarkę zzc — Z-Sharp w systemie NIE jest potrzebne;";
+    echo "ZS_HOME (jeśli ustawione i poprawne) nadpisuje wkompilowaną kopię, niepoprawne jest ignorowane z ostrzeżeniem";
+    echo "zmienne: ZS_HOME (katalog Z-Sharp, opcjonalnie), ZZC_GCC, ZZC_CACHE";
 }
 
 func is_src(string $a): bool { return ends_with($a, ".zs") || ends_with($a, ".zsharp"); }
 
-func zs_root(string $scriptDir) {
-    $env = System.env("ZS_HOME");
-    if ($env !== null && $env !== "") { return $env; }
-    $d = $scriptDir;
-    if (!starts_with($d, "/")) { $d = (System.env("PWD") ?? ".") . "/" . $d; }
-    foreach ([$d . "/../share/z-sharp", $d . "/share/z-sharp"] as $c) {
-        if (File.exists($c . "/runtime/native/zs_rt.c")) { return $c; }
-    }
-    $f = System.resolveImport(["Workspace", "cli"], $scriptDir);
-    if ($f === null) { return rtroot.root(); }       # brak Z-Sharp w systemie: wkompilowane źródła runtime
-    return System.dirname(System.dirname($f));
-}
+##
+ * Katalog z runtime. Źródła zs_rt.c i zs_native.h są wlinkowane w binarkę zzc (rtroot/embedded), więc zzc działa
+ * bez Z-Sharp w systemie. Każdy kandydat (ZS_HOME, share/z-sharp, Workspace) jest walidowany — błędny ZS_HOME nie psuje budowy.
+##
+func zs_root_ex(string $scriptDir) { return rtroot.resolve_ex($scriptDir); }
+
+func zs_root(string $scriptDir) { return rtroot.resolve($scriptDir); }
 
 func find_gcc($explicit) {
     $cands = [];
@@ -165,6 +165,40 @@ func runtime_object($gcc, $root, $cflags) {
     return $obj;
 }
 
+func doctor(string $scriptDir, $gccExe): int {
+    $r = zs_root_ex($scriptDir);
+    echo version();
+    echo "runtime: " . ($r["root"] ?? "(brak)") . "  [źródło: " . $r["source"] . "]";
+    foreach ($r["notes"] as $n) { echo "  uwaga: " . $n; }
+    $zh = System.env("ZS_HOME");
+    echo "ZS_HOME: " . (($zh === null || $zh === "") ? "(nieustawione)" : $zh . (rtroot.valid($zh) ? "  [poprawne]" : "  [NIEPOPRAWNE — brak runtime, ignorowane]"));
+    $g = find_gcc($gccExe);
+    if ($g === null) { echo "gcc: NIE ZNALEZIONO (zainstaluj gcc, użyj --gcc lub ZZC_GCC)"; }
+    else {
+        $v = Process.run($g, ["--version"]);
+        $first = split($v["stdout"], "\n");
+        echo "gcc: " . $g . "  (" . trim($first[0]) . ")";
+    }
+    $dir = cache_dir();
+    $cnt = 0;
+    if (Directory.exists($dir)) { foreach (Directory.list($dir) as $f) { if (starts_with($f, "rt-") && ends_with($f, ".o")) { $cnt++; } } }
+    echo "cache: " . $dir . "  (" . $cnt . " obiektów runtime)";
+    if ($r["root"] === null || $g === null) { return 1; }
+    return 0;
+}
+
+func clean_cache(): int {
+    $dir = cache_dir();
+    $cnt = 0;
+    if (Directory.exists($dir)) {
+        foreach (Directory.list($dir) as $f) {
+            if (starts_with($f, "rt-") && (ends_with($f, ".o") || ends_with($f, ".tmp"))) { File.delete($dir . "/" . $f); $cnt++; }
+        }
+    }
+    echo "zzc: usunięto " . $cnt . " plików z " . $dir;
+    return 0;
+}
+
 func main(): int {
     $argv = System.args();
     $scriptDir = System.dirname($argv[0]);
@@ -178,6 +212,7 @@ func main(): int {
     $srcs = [];
     $pass = [];
     $run = false;
+    $keepC = false;
     $runArgs = [];
     $cacheOff = [];
     $i = 1;
@@ -191,6 +226,9 @@ func main(): int {
         else if ($a === "--print-cmd") { $printCmd = true; }
         else if ($a === "--dry-run") { $dry = true; $printCmd = true; }
         else if ($a === "--strict") { $strict = true; }
+        else if ($a === "--keep-c") { $keepC = true; }
+        else if ($a === "--clean-cache") { return clean_cache(); }
+        else if ($a === "--doctor") { return doctor($scriptDir, $gccExe); }
         else if ($a === "--gcc" && $i + 1 < count($argv)) { $i++; $gccExe = $argv[$i]; }
         else if ($a === "-o" && $i + 1 < count($argv)) { $i++; $out = $argv[$i]; }
         else if ($a === "-x" && $i + 1 < count($argv)) { $i++; }
@@ -200,7 +238,7 @@ func main(): int {
         else if ($a === "--") { for ($j = $i + 1; $j < count($argv); $j++) { $runArgs[] = $argv[$j]; } break; }
         else if ($a === "--runtime") {
             $root = zs_root($scriptDir);
-            if ($root === null) { eecho("zzc: ustaw ZS_HOME"); return 1; }
+            if ($root === null) { eecho("zzc: nie udało się przygotować runtime (uruchom: zzc --doctor)"); return 1; }
             echo $root . "/runtime/native/zs_rt.c";
             return 0;
         }
@@ -208,7 +246,7 @@ func main(): int {
             $i++;
             $root = zs_root($scriptDir);
             $g = find_gcc($gccExe);
-            if ($root === null || $g === null) { eecho("zzc: brak ZS_HOME lub gcc"); return 1; }
+            if ($root === null || $g === null) { eecho("zzc: brak runtime lub gcc (uruchom: zzc --doctor)"); return 1; }
             $r = Process.run($g, ["-c", "-O2", "-std=gnu11", "-w", "-I", $root . "/runtime/include", $root . "/runtime/native/zs_rt.c", "-o", $argv[$i]]);
             if ($r["status"] !== 0) { eecho($r["stderr"]); return 1; }
             return 0;
@@ -233,8 +271,10 @@ func main(): int {
         echo "zzc: " . $cp;
         return 0;
     }
-    $root = zs_root($scriptDir);
-    if ($root === null || !File.exists($root . "/runtime/native/zs_rt.c")) { eecho("zzc: nie znaleziono Z-Sharp/runtime/native/zs_rt.c — ustaw ZS_HOME"); return 1; }
+    $rr = zs_root_ex($scriptDir);
+    $root = $rr["root"];
+    foreach ($rr["notes"] as $n) { eecho("zzc: uwaga: " . $n); }
+    if ($root === null) { eecho("zzc: nie udało się przygotować wkompilowanego runtime (brak zapisu do cache i /tmp) — uruchom: zzc --doctor"); return 1; }
     $gcc = find_gcc($gccExe);
     if ($gcc === null) { eecho("zzc: nie znaleziono gcc (zainstaluj lub użyj --gcc / ZZC_GCC)"); return 1; }
     $tmp = ($out ?? $base) . ".zzc.c";
@@ -263,10 +303,10 @@ func main(): int {
         }
         if ($dry) { continue; }
         $r = Process.run($gcc, $st);
-        if ($r["status"] !== 0) { File.delete($tmp); eecho($r["stderr"]); eecho("zzc: gcc zakończył się błędem " . $r["status"]); return 1; }
+        if ($r["status"] !== 0) { if (!$keepC) { File.delete($tmp); } eecho($r["stderr"]); eecho("zzc: gcc zakończył się błędem " . $r["status"]); return 1; }
         if ($r["stderr"] !== "") { eecho($r["stderr"]); }
     }
-    File.delete($tmp);
+    if ($keepC) { echo "zzc: zachowano " . $tmp; } else { File.delete($tmp); }
     if ($run && $mode === "exe" && !$dry) { return Process.exec(starts_with($dest, "/") ? $dest : "./" . $dest, $runArgs); }
     echo "zzc: " . $dest;
     return 0;
