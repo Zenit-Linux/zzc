@@ -3,6 +3,7 @@ import Workspace.sema;
 import Workspace.ir;
 import Workspace.link;
 import Workspace.emit_c;
+import Workspace.rtroot;
 
 ##
  * zzc — frontend Z# dla GCC. Sterownik w stylu gcc: tłumaczy .zs/.zsharp na C (Z# IR -> emit_c) i oddaje kompilację
@@ -11,7 +12,7 @@ import Workspace.emit_c;
  * Uwaga: to frontend „przez C" (jak wczesne cfront/f2c), a nie wtyczka cc1 — patrz README.
 ##
 
-func version(): string { return "zzc 0.1.0 (frontend GCC: Z# -> IR -> C -> gcc; pełny język, importy, cache runtime)"; }
+func version(): string { return "zzc 0.2.0 (frontend GCC: Z# -> IR -> C -> gcc; pełny język, importy, extern/libc, cache runtime)"; }
 
 func usage(): void {
     echo "zzc — frontend Z# dla GCC";
@@ -39,7 +40,7 @@ func zs_root(string $scriptDir) {
         if (File.exists($c . "/runtime/native/zs_rt.c")) { return $c; }
     }
     $f = System.resolveImport(["Workspace", "cli"], $scriptDir);
-    if ($f === null) { return null; }
+    if ($f === null) { return rtroot.root(); }       # brak Z-Sharp w systemie: wkompilowane źródła runtime
     return System.dirname(System.dirname($f));
 }
 
@@ -89,13 +90,13 @@ func translate(string $file, bool $strict) {
         eecho("zzc: " . count($lk["errors"]) . " błędów linkowania modułów");
         return null;
     }
-    $res = ir.lower($lk["ast"]);
+    $res = ir.lower_ex($lk["ast"], true);
     if (count($res["errors"]) > 0) {
         foreach ($res["errors"] as $e) { eecho($file . ":" . $e[0] . ": błąd [" . $e[1] . "]: " . $e[2]); }
         eecho("zzc: " . count($res["errors"]) . " błędów — konstrukcje spoza zakresu backendu natywnego");
         return null;
     }
-    try { return emit_c.generate($res); }
+    try { return ["c" => emit_c.generate($res), "libs" => $res["libs"]]; }
     catch (Exception $e) { eecho("zzc: błąd wewnętrzny: " . $e->getMessage()); return null; }
 }
 
@@ -219,8 +220,12 @@ func main(): int {
     if (count($srcs) === 0) { usage(); return 2; }
     if (count($srcs) > 1) { eecho("zzc: jeden plik wejściowy na wywołanie (pozostałe moduły przez `import`)"); return 2; }
     $src = $srcs[0];
-    $c = translate($src, $strict);
-    if ($c === null) { return 1; }
+    $tr = translate($src, $strict);
+    if ($tr === null) { return 1; }
+    $c = $tr["c"];
+    # `extern "m" {...}` / `extern "sqlite3";` -> -lm / -lsqlite3 (libc jest zawsze linkowana)
+    $extLibs = [];
+    foreach ($tr["libs"] as $lib) { if ($lib !== "c" && $lib !== "libc" && $lib !== "") { $extLibs[] = "-l" . $lib; } }
     $base = stem($src);
     if ($emitC) {
         $cp = $out ?? ($base . ".c");
@@ -247,8 +252,8 @@ func main(): int {
     else {
         $rtobj = has_key($cacheOff, "x") ? null : runtime_object($gcc, $root, $cflags);
         if ($dry && $rtobj === null) { $rtobj = "<runtime.o>"; }
-        if ($rtobj !== null) { $steps[] = array_concat($args, [$tmp, $rtobj, "-o", $dest, "-lm"]); }
-        else { $steps[] = array_concat($args, [$tmp, $root . "/runtime/native/zs_rt.c", "-o", $dest, "-lm"]); }
+        if ($rtobj !== null) { $steps[] = array_concat(array_concat($args, [$tmp, $rtobj, "-o", $dest, "-lm", "-ldl"]), $extLibs); }
+        else { $steps[] = array_concat(array_concat($args, [$tmp, $root . "/runtime/native/zs_rt.c", "-o", $dest, "-lm", "-ldl"]), $extLibs); }
     }
     foreach ($steps as $st) {
         if ($printCmd) {
