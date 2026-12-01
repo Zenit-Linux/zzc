@@ -6,7 +6,7 @@ import Workspace.emit_c;
 import Workspace.rtroot;
 
 ##
- * zzc — frontend Z# dla GCC. Sterownik w stylu gcc: tłumaczy .zs/.zsharp na C (Z# IR -> emit_c) i oddaje kompilację
+ * zzc — frontend Z# dla GCC. Sterownik w stylu gcc: tłumaczy .zsharp na C (Z# IR -> emit_c) i oddaje kompilację
  * do GCC wraz z natywnym runtime (runtime/native/zs_rt.c). Nierozpoznane opcje trafiają bez zmian do gcc,
  * więc działają -O2 -g -flto -march=native -fsanitize=address -static -Wl,... itd.
  * Uwaga: to frontend „przez C" (jak wczesne cfront/f2c), a nie wtyczka cc1 — patrz README.
@@ -16,7 +16,7 @@ func version(): string { return "zzc 0.3.0 (frontend GCC: Z# -> IR -> C -> gcc; 
 
 func usage(): void {
     echo "zzc — frontend Z# dla GCC";
-    echo "użycie: zzc [opcje gcc] <plik.zs> [-o wyjście]";
+    echo "użycie: zzc [opcje gcc] <plik.zsharp> [-o wyjście]";
     echo "  -c            tylko obiekt (.o) — bez runtime; zlinkuj z `zzc --runtime-obj`";
     echo "  -S            asembler (.s) wygenerowany przez gcc";
     echo "  --emit-c      tylko kod C (.c)";
@@ -34,7 +34,7 @@ func usage(): void {
     echo "zmienne: ZS_HOME (katalog Z-Sharp, opcjonalnie), ZZC_GCC, ZZC_CACHE";
 }
 
-func is_src(string $a): bool { return ends_with($a, ".zs") || ends_with($a, ".zsharp"); }
+func is_src(string $a): bool { return ends_with($a, ".zsharp") || ends_with($a, ".zsharp"); }
 
 ##
  * Katalog z runtime. Źródła zs_rt.c i zs_native.h są wlinkowane w binarkę zzc (rtroot/embedded), więc zzc działa
