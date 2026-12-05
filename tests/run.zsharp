@@ -1,44 +1,86 @@
-#!/bin/bash
-# Testy zzc (frontend GCC). Wymaga zzc i gcc, Z-Sharp obok.
-HERE=$(cd "$(dirname "$0")" && pwd); ZS=${ZS_HOME:-$HERE/../Z-Sharp}; export ZS_HOME=$ZS
-ZZC=${ZZC:-zzc}; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; export ZZC_CACHE=$T/cache; fail=0
-ok() { echo "ok   $1"; }; bad() { echo "FAIL $1"; fail=1; }
-cat > $T/c.zs <<'Z'
-class A { public $n; function __construct($n) { $this->n = $n; } function dbl() { return $this->n * 2; } }
-$a = new A(21); echo $a->dbl(), [1, 2];
-Z
-$ZZC $T/c.zs -o $T/c >/dev/null 2>&1 && [ "$($T/c)" = "42 [1, 2]" ] && ok "build (klasy)" || bad "build (klasy)"
-n1=$(ls $T/cache | wc -l); $ZZC $T/c.zs -o $T/c2 >/dev/null 2>&1; [ "$(ls $T/cache | wc -l)" = "$n1" ] && ok "cache runtime: ponowne użycie" || bad "cache runtime: ponowne użycie"
-$ZZC -O3 -flto $T/c.zs -o $T/c3 >/dev/null 2>&1 && [ "$($T/c3)" = "42 [1, 2]" ] && ok "-O3 -flto" || bad "-O3 -flto"
-[ "$(ls $T/cache | wc -l)" -gt "$n1" ] && ok "cache runtime: osobny wpis dla innych flag" || bad "cache runtime: osobny wpis dla innych flag"
-out=$($ZZC --dry-run -O1 -g $T/c.zs 2>&1); echo "$out" | grep -q -- "-O1 -g" && ok "--dry-run pokazuje gcc" || bad "--dry-run pokazuje gcc"
-$ZZC -c $T/c.zs -o $T/c.o >/dev/null 2>&1 && file $T/c.o | grep -q ELF && ok "-c (obiekt)" || bad "-c (obiekt)"
-$ZZC -S $T/c.zs -o $T/c.s >/dev/null 2>&1 && grep -q "\.text" $T/c.s && ok "-S (asm)" || bad "-S (asm)"
-[ "$($ZZC run $T/c.zs 2>/dev/null)" = "42 [1, 2]" ] && ok run || bad run
-echo 'function (' > $T/b.zs; $ZZC $T/b.zs -o $T/b >/dev/null 2>&1; [ $? = 1 ] && ok "błąd składni => 1" || bad "błąd składni => 1"
-"$ZS/tests/run_conformance.sh" zzc | tail -1 | grep -q " 0 błędów" && ok conformance || bad conformance
-cat > $T/e.zs <<'Z'
-extern "c" {
-    func getpid(): int;
-    func strlen(string $s): int;
-    func getenv(string $n): string;
-    func sqrt(float $x): float;
+#!/usr/bin/env zsi
+##
+ * Testy zzc (frontend GCC). Wymaga zzc (ZZC, domyślnie `zzc` z PATH), gcc oraz drzewa Z-Sharp obok
+ * (ZS_HOME, domyślnie ../Z-Sharp względem katalogu repo). Przy `--dry-run`/cache używany jest osobny ZZC_CACHE.
+ * Użycie: zsi tests/run.zsharp        Kod wyjścia: 0 gdy wszystko ok, 1 gdy któryś test nie przeszedł.
+ * Przepisane z bash (dawny tests/run.sh) na Z#.
+##
+import Std.Os;
+import Std.Path;
+
+class Res { public static $fail = 0; }
+
+func ok($name) { echo "ok   " . $name; }
+func bad($name) { echo "FAIL " . $name; Res.fail = 1; }
+func check($name, $cond) { if ($cond) { ok($name); } else { bad($name); } }
+
+func zzc($args) { return Os.run(Os.env("ZZC", "zzc"), $args); }
+func trimmed($r) { return trim($r["stdout"]); }
+
+func cacheCount($dir) { return Os.isDir($dir) ? count(Os.list($dir)) : 0; }
+
+func write($t, $name, $text) { Os.writeFile($t . "/" . $name, $text); return $t . "/" . $name; }
+
+func main(): int {
+    $here = Path.dirname(Path.absolute(System.args()[0]));
+    $zs = Os.env("ZS_HOME", $here . "/../Z-Sharp");
+    System.setEnv("ZS_HOME", $zs);
+    $t = Os.mkdtemp("zzc-test-");
+    System.setEnv("ZZC_CACHE", $t . "/cache");
+    try { suite($t, $zs); }
+    finally { Os.removeAll($t); }
+    return Res.fail;
 }
-echo getpid() > 0, strlen("abcd"), getenv("ZZC_NO_SUCH_VAR") === null, sqrt(9.0);
-Z
-[ "$($ZZC run $T/e.zs 2>/dev/null)" = "true 4 true 3.0" ] && ok "extern libc" || bad "extern libc"
-cat > $T/u.zs <<'Z'
-class R { public function close() { echo "close"; } }
-func f() { func g($x) { return $x + 1; } return g(1); }
-using new R() as $r { echo "body"; }
-echo f(), await f();
-Z
-[ "$($ZZC run $T/u.zs 2>/dev/null | tr '\n' ' ')" = "body close 2 2 " ] && ok "using/await/func zagnieżdżone" || bad "using/await/func zagnieżdżone"
-cat > $T/s.zs <<'Z'
-import Std.Json;
-echo Json.encode(["a" => 1]);
-Z
-env -u ZS_HOME -u ZS_STD $ZZC --emit-c $T/s.zs -o $T/s.c >/dev/null 2>&1 && ok "Std wkompilowane (bez ZS_HOME)" || bad "Std wkompilowane (bez ZS_HOME)"
-mkdir -p $T/fi/sub; echo 'func k() { return 7; }' > $T/fi/sub/m.zs; printf 'import ./sub/m;\necho m.k();\n' > $T/fi/main.zs
-[ "$($ZZC run $T/fi/main.zs 2>/dev/null)" = "7" ] && ok "import plikowy" || bad "import plikowy"
-exit $fail
+
+func suite($t, $zs) {
+    $c = write($t, "c.zsharp", "class A { public \$n; public func __construct(\$n) { \$this->n = \$n; } public func dbl() { return \$this->n * 2; } }\n\$a = new A(21); echo \$a->dbl(), [1, 2];\n");
+    $r = zzc([$c, "-o", $t . "/c"]);
+    check("build (klasy)", $r["status"] === 0 && trimmed(Os.run($t . "/c")) === "42 [1, 2]");
+
+    $n1 = cacheCount($t . "/cache");
+    zzc([$c, "-o", $t . "/c2"]);
+    check("cache runtime: ponowne użycie", cacheCount($t . "/cache") === $n1);
+
+    $r = zzc(["-O3", "-flto", $c, "-o", $t . "/c3"]);
+    check("-O3 -flto", $r["status"] === 0 && trimmed(Os.run($t . "/c3")) === "42 [1, 2]");
+    check("cache runtime: osobny wpis dla innych flag", cacheCount($t . "/cache") > $n1);
+
+    $r = zzc(["--dry-run", "-O1", "-g", $c]);
+    check("--dry-run pokazuje gcc", contains($r["stdout"] . $r["stderr"], "-O1 -g"));
+
+    $r = zzc(["-c", $c, "-o", $t . "/c.o"]);
+    $magic = Os.isFile($t . "/c.o") ? substr(Os.readFile($t . "/c.o"), 1, 3) : "";
+    check("-c (obiekt)", $r["status"] === 0 && $magic === "ELF");
+
+    $r = zzc(["-S", $c, "-o", $t . "/c.s"]);
+    check("-S (asm)", $r["status"] === 0 && Os.isFile($t . "/c.s") && contains(Os.readFile($t . "/c.s"), ".text"));
+
+    check("run", trimmed(zzc(["run", $c])) === "42 [1, 2]");
+
+    $b = write($t, "b.zsharp", "function (\n");
+    check("błąd składni => 1", zzc([$b, "-o", $t . "/b"])["status"] === 1);
+
+    $r = Os.run(Os.env("ZSI", "zsi"), [$zs . "/tests/run_conformance.zsharp", "zzc"]);
+    $lines = split(trim($r["stdout"]), "\n");
+    System.setEnv("ZSI", Os.env("ZSI", "zsi"));
+    check("conformance", count($lines) > 0 && contains($lines[count($lines) - 1], " 0 błędów"));
+
+    $e = write($t, "e.zsharp", "extern \"c\" {\n    func getpid(): int;\n    func strlen(string \$s): int;\n    func getenv(string \$n): string;\n    func sqrt(float \$x): float;\n}\necho getpid() > 0, strlen(\"abcd\"), getenv(\"ZZC_NO_SUCH_VAR\") === null, sqrt(9.0);\n");
+    check("extern libc", trimmed(zzc(["run", $e])) === "true 4 true 3.0");
+
+    $u = write($t, "u.zsharp", "class R { public func close() { echo \"close\"; } }\nfunc f() { func g(\$x) { return \$x + 1; } return g(1); }\nusing new R() as \$r { echo \"body\"; }\necho f(), await f();\n");
+    check("using/await/func zagnieżdżone", trimmed(zzc(["run", $u])) === "body\nclose\n2 2");
+
+    $s = write($t, "s.zsharp", "import Std.Json;\necho Json.encode([\"a\" => 1]);\n");
+    $r = Os.run("env", ["-u", "ZS_HOME", "-u", "ZS_STD", Os.env("ZZC", "zzc"), "--emit-c", $s, "-o", $t . "/s.c"]);
+    check("Std wkompilowane (bez ZS_HOME)", $r["status"] === 0);
+
+    Os.mkdir($t . "/fi");
+    Os.mkdir($t . "/fi/sub");
+    write($t, "fi/sub/m.zsharp", "func k() { return 7; }\n");
+    $m = write($t, "fi/main.zsharp", "import ./sub/m;\necho m.k();\n");
+    check("import plikowy", trimmed(zzc(["run", $m])) === "7");
+    return null;
+}
+
+exit(main());
