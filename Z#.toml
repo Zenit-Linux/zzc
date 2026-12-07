@@ -1,6 +1,7 @@
 [package]
 name = "zzc"
-version = "0.1"
+version = "0.2.0"
+edition = "0.2"
 kind = "bin"
 entry = "src/main.zsharp"
 description = "Frontend Z# dla GCC (Z# -> C -> gcc, z natywnym runtime)"
