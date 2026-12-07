@@ -1,5 +1,7 @@
 # zzc — frontend gcc
 
+**Wersja 0.2.0** (numeracja: `Z-Sharp/docs/VERSIONING.md`). Obsługuje cechy i kompilację warunkową `#[when(...)]` (edycja 0.2) przez zmienne `ZS_FEATURES`, `ZS_FLAGS`, `ZS_PROFILE`, `ZS_EDITION` — zob. `Z-Sharp/docs/FEATURES.md`. Dyrektywy `z#:link-*` ze skryptu `.build` nie są w 0.2 przekazywane do gcc.
+
 `zzc [opcje gcc] prog.zsharp [-o wyjście]` — Z# → IR → C → **gcc**. Pełny język: klasy, domknięcia, wyjątki, `import` modułów.
 
 ```
