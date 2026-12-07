@@ -4,6 +4,7 @@ import Workspace.ir;
 import Workspace.link;
 import Workspace.emit_c;
 import Workspace.rtroot;
+import Workspace.features;
 
 ##
  * zzc — frontend Z# dla GCC. Sterownik w stylu gcc: tłumaczy .zsharp na C (Z# IR -> emit_c) i oddaje kompilację
@@ -12,7 +13,7 @@ import Workspace.rtroot;
  * Uwaga: to frontend „przez C" (jak wczesne cfront/f2c), a nie wtyczka cc1 — patrz README.
 ##
 
-func version(): string { return "zzc 0.3.0 (frontend GCC: Z# -> IR -> C -> gcc; runtime wlinkowany w binarkę, --doctor, --keep-c, --clean-cache)"; }
+func version(): string { return "zzc 0.2.0 (frontend GCC: Z# -> IR -> C -> gcc; runtime wlinkowany w binarkę, --doctor, --keep-c, --clean-cache)"; }
 
 func usage(): void {
     echo "zzc — frontend Z# dla GCC";
@@ -79,7 +80,7 @@ func quote(string $s): string {
 
 func translate(string $file, bool $strict) {
     if (!File.exists($file)) { eecho("zzc: nie znaleziono pliku " . $file); return null; }
-    try { $ast = parser.parse(File.read($file)); }
+    try { $ast = parser.parse(features.load($file)); }
     catch (Exception $e) { eecho($file . ":" . $e->getMessage()); return null; }
     $r = sema.analyze($ast);
     foreach ($r["warnings"] as $w) { eecho($file . ":" . $w[0] . ": ostrzeżenie: " . $w[1]); }
