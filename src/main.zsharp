@@ -142,6 +142,8 @@ func is_cflag(string $p): bool {
  * Obiekt runtime: kompilowany raz na (gcc, flagi, wersja źródeł) i trzymany w cache.
 ##
 func runtime_object($gcc, $root, $cflags) {
+    # tryb z (domyślny): tablice Unicode są w runtime/ucd.zsharp, więc C-owe (zs_unicode.inc, ok. 100 KB kodu) nie są kompilowane
+    if (System.env("ZS_RT") !== "c") { $cflags[] = "-DZS_NO_UCD"; }
     $src = $root . "/runtime/native/zs_rt.c";
     $hdr = $root . "/runtime/include/zs_native.h";
     $ss = File.stat($src);
@@ -284,6 +286,7 @@ func main(): int {
     $hasOpt = false;
     foreach ($pass as $p) { if (starts_with($p, "-O")) { $hasOpt = true; } if (is_cflag($p)) { $cflags[] = $p; } }
     $args = ["-std=gnu11", "-w", "-I", $root . "/runtime/include"];
+    if (System.env("ZS_RT") !== "c") { $args[] = "-DZS_NO_UCD"; }
     if (!$hasOpt) { $args[] = "-O2"; }
     foreach ($pass as $p) { $args[] = $p; }
     $dest = $out ?? ($mode === "obj" ? $base . ".o" : ($mode === "asm" ? $base . ".s" : $base));
